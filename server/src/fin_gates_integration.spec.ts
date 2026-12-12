@@ -3,7 +3,10 @@ import { BadRequestException, UnauthorizedException, InternalServerErrorExceptio
 import { LedgerService, LedgerEntryDto } from './ledger/ledger.service';
 import { OrderService, encryptValue, decryptValue } from './order/order.service';
 import { WebhookService } from './webhook/webhook.service';
+import { ConfigService } from '@nestjs/config';
 import { ProviderService } from './provider/provider.service';
+import { ZenditAdapter } from './provider/zendit.adapter';
+import { GiftbitAdapter } from './provider/giftbit.adapter';
 import { DbService } from './db/db.service';
 import { AuthGuard } from './auth/auth.guard';
 import { CircuitBreaker, CircuitState } from './provider/circuit-breaker';
@@ -35,10 +38,28 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     const idempotencyLocksTable = new Map<string, any>();
     const processedWebhooksTable = new Map<string, any>();
 
+    const extractEqVal = (cond: any): any => {
+      if (!cond) return undefined;
+      if (cond.val !== undefined) return cond.val;
+      const chunks = cond.queryChunks;
+      if (Array.isArray(chunks)) {
+        const param = chunks.find((c: any) => c && typeof c === 'object' && 'value' in c && c.constructor?.name === 'Param');
+        if (param) return param.value;
+      }
+      return undefined;
+    };
+
     const mockDb = {
       query: {
         accounts: {
           findFirst: jest.fn().mockImplementation(async ({ where }) => {
+            if (typeof where === 'function') {
+              const cond = where(schema.accounts, { eq: (col: any, val: any) => ({ col, val }) });
+              const targetCode = extractEqVal(cond);
+              if (targetCode !== undefined) {
+                return accountsTable.get(targetCode) || null;
+              }
+            }
             for (const acc of accountsTable.values()) {
               return acc;
             }
@@ -48,14 +69,30 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
         },
         gatewayOrders: {
           findFirst: jest.fn().mockImplementation(async ({ where }) => {
+            if (typeof where === 'function') {
+              const cond = where(schema.gatewayOrders, { eq: (col: any, val: any) => ({ col, val }) });
+              const targetId = extractEqVal(cond);
+              if (targetId !== undefined) {
+                return ordersTable.get(targetId) || null;
+              }
+            }
             return ordersTable.values().next().value || null;
           }),
-          findMany: jest.fn().mockImplementation(async ({ where }) => {
+          findMany: jest.fn().mockImplementation(async () => {
             return Array.from(ordersTable.values());
           }),
         },
         idempotencyLocks: {
-          findFirst: jest.fn().mockImplementation(async () => null),
+          findFirst: jest.fn().mockImplementation(async ({ where }) => {
+            if (typeof where === 'function') {
+              const cond = where(schema.idempotencyLocks, { eq: (col: any, val: any) => ({ col, val }) });
+              const targetKey = extractEqVal(cond);
+              if (targetKey !== undefined) {
+                return idempotencyLocksTable.get(targetKey) || null;
+              }
+            }
+            return null;
+          }),
         },
         journalEntries: {
           findFirst: jest.fn().mockImplementation(async () => null),
@@ -108,10 +145,17 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
             from: jest.fn().mockImplementation((t) => ({
               where: jest.fn().mockImplementation((condition) => ({
                 for: jest.fn().mockImplementation(async () => {
+                  const targetVal = extractEqVal(condition);
                   if (t === schema.accounts) {
+                    if (targetVal !== undefined) {
+                      return accountsTable.has(targetVal) ? [accountsTable.get(targetVal)] : [];
+                    }
                     return Array.from(accountsTable.values());
                   }
                   if (t === schema.gatewayOrders) {
+                    if (targetVal !== undefined) {
+                      return ordersTable.has(targetVal) ? [ordersTable.get(targetVal)] : [];
+                    }
                     return Array.from(ordersTable.values());
                   }
                   return [];
@@ -143,7 +187,18 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
           })),
           update: jest.fn().mockImplementation((t) => ({
             set: jest.fn().mockImplementation((updates) => ({
-              where: jest.fn().mockImplementation(async () => {
+              where: jest.fn().mockImplementation(async (condition) => {
+                if (t === schema.accounts && updates?.balanceCents) {
+                  const targetCode = extractEqVal(condition);
+                  const acc = targetCode ? accountsTable.get(targetCode) : null;
+                  const deltaChunk = updates.balanceCents.queryChunks?.find(
+                    (c: any) => typeof c === 'bigint' || (c && typeof c === 'object' && typeof c.value === 'bigint'),
+                  );
+                  const delta = typeof deltaChunk === 'bigint' ? deltaChunk : deltaChunk?.value;
+                  if (acc && typeof delta === 'bigint') {
+                    acc.balanceCents = (acc.balanceCents ?? 0n) + delta;
+                  }
+                }
                 return true;
               }),
             })),
@@ -173,7 +228,10 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
         OrderService,
         WebhookService,
         ProviderService,
+        ZenditAdapter,
+        GiftbitAdapter,
         AuthGuard,
+        { provide: ConfigService, useValue: { get: (k: string) => process.env[k] } },
         { provide: DbService, useValue: mockDbService },
       ],
     }).compile();
@@ -213,8 +271,8 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     expect(results).toHaveLength(totalTransactions);
     results.forEach((id) => expect(id).toBeDefined());
 
-    // Verify all transactions generated matched double-entry journals
-    expect(mockDbState.journalsTable.length).toBe(totalTransactions);
+    // Verify all transactions generated matched double-entry journals (1 top-up + 100 debits)
+    expect(mockDbState.journalsTable.length).toBe(totalTransactions + 1);
   });
 
   // =========================================================================
@@ -280,6 +338,7 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     const orderId = 'ord-flow-success-01';
     const userId = 'user_flow_01';
     const amount = 500; // ₹500
+    await ledgerService.recordWalletTopup(userId, amount);
 
     // 1. Reserve funds in Escrow
     const reservationTx = await ledgerService.reserveFundsForOrder(orderId, userId, amount, 'Hold for eSIM');
@@ -300,6 +359,7 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     const orderId = 'ord-timeout-02';
     const userId = 'user_flow_02';
     const amount = 1000;
+    await ledgerService.recordWalletTopup(userId, amount);
 
     // 1. Reserve in escrow
     await ledgerService.reserveFundsForOrder(orderId, userId, amount, 'Hold for giftcard');
@@ -317,6 +377,7 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     const orderId = 'ord-terminal-fail-03';
     const userId = 'user_flow_03';
     const amount = 250;
+    await ledgerService.recordWalletTopup(userId, amount);
 
     // 1. Reserve
     await ledgerService.reserveFundsForOrder(orderId, userId, amount, 'Hold');
@@ -396,15 +457,15 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     const fallback = async (err: Error) => ({ fallback: true, error: err.message });
 
     // 1st and 2nd failure -> Circuit remains CLOSED
-    await cb.execute(remoteCall, fallback);
-    await cb.execute(remoteCall, fallback);
+    await cb.execute<any>(remoteCall, fallback);
+    await cb.execute<any>(remoteCall, fallback);
 
     // 3rd failure -> Circuit TRIPS to OPEN
-    const res3 = await cb.execute(remoteCall, fallback);
+    const res3 = await cb.execute<any>(remoteCall, fallback);
     expect(res3.error).toContain('503 Outage');
 
     // Immediate subsequent call is fast-failed without calling downstream
-    const fastFailRes = await cb.execute(remoteCall, fallback);
+    const fastFailRes = await cb.execute<any>(remoteCall, fallback);
     expect(fastFailRes.error).toContain('is open');
 
     // Wait for cooldown period (50ms) to allow transition to HALF_OPEN
@@ -414,7 +475,7 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     downstreamFails = false;
 
     // Next call succeeds in HALF_OPEN and closes the circuit back to CLOSED
-    const recoveredRes = await cb.execute(remoteCall, fallback);
+    const recoveredRes = await cb.execute<any>(remoteCall, fallback);
     expect(recoveredRes).toBe('SUCCESS_PAYLOAD');
   });
 
@@ -480,9 +541,9 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     const decrypted = decryptValue(ciphertext);
     expect(decrypted).toBe(rawPin);
 
-    // 3. Tamper test: Modify a single character in the encrypted text or auth tag
+    // 3. Tamper test: Modify a single byte in the encrypted ciphertext deterministically
     const tamperedParts = [...parts];
-    tamperedParts[2] = 'ff' + tamperedParts[2].substring(2); // Tamper ciphertext
+    tamperedParts[2] = (parts[2].startsWith('ff') ? '00' : 'ff') + tamperedParts[2].substring(2);
     const tamperedCiphertext = tamperedParts.join(':');
 
     const tamperResult = decryptValue(tamperedCiphertext);

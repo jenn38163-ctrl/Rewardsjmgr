@@ -16,7 +16,7 @@ import { AdminDlqController } from './admin/admin-dlq.controller';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: ['.env', '.env.example'],
+      envFilePath: ['.env', '../.env', '.env.example', '../.env.example'],
     }),
     DbModule,
     RedisModule,

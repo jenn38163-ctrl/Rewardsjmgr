@@ -1,6 +1,31 @@
 import { Controller, Post, Get, Param, Body, UseGuards, Request, HttpCode, HttpStatus, Logger } from '@nestjs/common';
-import { OrderService, CreateOrderDto } from './order.service';
+import { IsIn, IsInt, IsNotEmpty, IsPositive, IsString, MaxLength } from 'class-validator';
+import { OrderService } from './order.service';
 import { FirebaseAuthGuard } from '../auth/auth.guard';
+
+export class CreateOrderRequestDto {
+  @IsIn(['GIFT_CARD', 'ESIM_PLAN', 'MOBILE_TOPUP'])
+  itemType: 'GIFT_CARD' | 'ESIM_PLAN' | 'MOBILE_TOPUP';
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  title: string;
+
+  @IsInt()
+  @IsPositive()
+  amountInr: number;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  recipient: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  idempotencyKey: string;
+}
 
 @Controller('orders')
 @UseGuards(FirebaseAuthGuard)
@@ -11,7 +36,7 @@ export class OrderController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  async placeOrder(@Request() req, @Body() body: Omit<CreateOrderDto, 'userId'>) {
+  async placeOrder(@Request() req, @Body() body: CreateOrderRequestDto) {
     const userId = req.user.uid;
     this.logger.log(`Order placement requested by User=${userId}`);
 

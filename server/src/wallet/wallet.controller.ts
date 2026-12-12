@@ -9,9 +9,33 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, MaxLength } from 'class-validator';
 import { WalletService } from './wallet.service';
 import { AuthGuard, AuthenticatedRequest } from '../auth/auth.guard';
 import { AdminGuard } from '../auth/admin.guard';
+
+export class RegisterDevicePushDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(512)
+  token: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  platform?: string;
+}
+
+export class AdminTopUpDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  userId?: string;
+
+  @IsInt()
+  @IsPositive()
+  amountInr: number;
+}
 
 @Controller('wallet')
 @UseGuards(AuthGuard)
@@ -38,14 +62,13 @@ export class WalletController {
   @Post('device-push')
   @HttpCode(HttpStatus.OK)
   async registerDevicePush(
-    @Body('token') token: string,
-    @Body('platform') platform: string,
+    @Body() body: RegisterDevicePushDto,
     @Request() req: AuthenticatedRequest,
   ) {
     return await this.walletService.registerDevicePushToken(
       req.user.uid,
-      token,
-      platform || 'ANDROID',
+      body.token,
+      body.platform || 'ANDROID',
     );
   }
 
@@ -53,12 +76,11 @@ export class WalletController {
   @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)
   async adminTopUp(
-    @Body('userId') targetUserId: string,
-    @Body('amountInr') amountInr: number,
+    @Body() body: AdminTopUpDto,
     @Request() req: AuthenticatedRequest,
   ) {
-    const userId = targetUserId || req.user.uid;
-    return await this.walletService.topUp(userId, amountInr);
+    const userId = body.userId || req.user.uid;
+    return await this.walletService.topUp(userId, body.amountInr);
   }
 
   @Get('audit')

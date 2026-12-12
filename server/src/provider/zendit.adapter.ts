@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ProviderAdapter, FulfillmentResult } from './provider.interface';
 import { ConfigService } from '@nestjs/config';
-import { ZenditApi } from '@zenditplatform/zendit-sdk';
 
 @Injectable()
 export class ZenditAdapter implements ProviderAdapter {
@@ -120,22 +119,47 @@ export class ZenditAdapter implements ProviderAdapter {
 
   async getBalance(): Promise<{ balance: number; currency: string }> {
     const apiKey = this.configService.get<string>('ZENDIT_API_KEY');
+    const baseUrl =
+      this.configService.get<string>('ZENDIT_BASE_URL') || 'https://api.zendit.io/v1';
     if (!apiKey || apiKey.startsWith('replace_with_')) {
       throw new Error('ZENDIT_API_KEY is not configured');
     }
 
-    const zendit = new ZenditApi(apiKey);
-    const res = await zendit.balanceGet();
-    const balance = typeof res?.balance === 'number' ? res.balance : 0;
+    const response = await fetch(`${baseUrl}/balance`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const res: any = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(`Zendit balance error (${response.status}): ${res?.message || response.statusText}`);
+    }
+
+    const divisor =
+      typeof res?.currencyDivisor === 'number' && res.currencyDivisor > 0
+        ? res.currencyDivisor
+        : 1;
+    const rawAvailable =
+      typeof res?.availableBalance === 'number'
+        ? res.availableBalance
+        : typeof res?.balance === 'number'
+          ? res.balance
+          : 0;
+    const balance = rawAvailable / divisor;
 
     this.logger.log(
       JSON.stringify({
         event: 'rewards.balance_fetched',
         balance,
+        currency: res?.currency || 'USD',
         provider: 'zendit',
       }),
     );
 
-    return { balance, currency: 'USD' };
+    return { balance, currency: res?.currency || 'USD' };
   }
 }

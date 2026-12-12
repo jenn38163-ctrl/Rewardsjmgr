@@ -40,7 +40,7 @@ services:
   # 3. Rewards Gateway Backend API Server
   gateway-server:
     build:
-      context: .
+      context: ./server
       dockerfile: Dockerfile
     container_name: rewards_server
     restart: unless-stopped
@@ -50,19 +50,38 @@ services:
       redis:
         condition: service_healthy
     environment:
-      NODE_ENV: production
-      PORT: 3000
-      DATABASE_URL: postgresql://${DB_USER:-gateway_admin}:${DB_PASSWORD:-gateway_secure_pass_2026}@postgres:5432/${DB_NAME:-rewards_gateway}
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: ${PORT:-8080}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
+      DATABASE_URL: postgresql://${DB_USER:-gateway_admin}:${DB_PASSWORD:-gateway_secure_pass_2026}@postgres:5432/${DB_NAME:-rewards_gateway}?sslmode=disable
       REDIS_URL: redis://:${REDIS_PASSWORD:-redis_secure_pass_2026}@redis:6379
-      ZENDIT_API_KEY: ${ZENDIT_API_KEY}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-rewardsjmgr}
+      FISERV_BASE_URL: ${FISERV_BASE_URL:-https://firstdata.com}
+      FISERV_API_KEY: ${FISERV_API_KEY:-}
+      FISERV_API_SECRET: ${FISERV_API_SECRET:-}
+      ZENDIT_API_KEY: ${ZENDIT_API_KEY:-}
       ZENDIT_BASE_URL: ${ZENDIT_BASE_URL:-https://api.zendit.io/v1}
-      GIFTBIT_API_KEY: ${GIFTBIT_API_KEY}
+      ZENDIT_WEBHOOK_SECRET: ${ZENDIT_WEBHOOK_SECRET:-}
+      GIFTBIT_API_KEY: ${GIFTBIT_API_KEY:-}
       GIFTBIT_BASE_URL: ${GIFTBIT_BASE_URL:-https://api.giftbit.com/papi/v1}
-      JWT_SECRET: ${JWT_SECRET:-super_secret_jwt_key_2026}
+      GIFTBIT_WEBHOOK_SECRET: ${GIFTBIT_WEBHOOK_SECRET:-}
+      ENCRYPTION_SECRET: ${ENCRYPTION_SECRET:-}
+      GOOGLE_WALLET_ISSUER_ID: ${GOOGLE_WALLET_ISSUER_ID:-}
+      GOOGLE_WALLET_CLASS_ID: ${GOOGLE_WALLET_CLASS_ID:-rewards_membership_v1}
+      GOOGLE_WALLET_SA_EMAIL: ${GOOGLE_WALLET_SA_EMAIL:-}
+      GOOGLE_WALLET_PRIVATE_KEY: ${GOOGLE_WALLET_PRIVATE_KEY:-}
+      ALLOW_SANDBOX_AUTH: ${ALLOW_SANDBOX_AUTH:-false}
+      ALLOW_PROVIDER_MOCK: ${ALLOW_PROVIDER_MOCK:-false}
+      SEED_STAGING_FLOATS: ${SEED_STAGING_FLOATS:-false}
       CIRCUIT_BREAKER_THRESHOLD: 3
       CIRCUIT_BREAKER_RESET_MS: 15000
     ports:
-      - "3000:3000"
+      - "${PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   pgdata:

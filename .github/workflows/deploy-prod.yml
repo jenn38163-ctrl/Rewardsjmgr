@@ -89,5 +89,15 @@ jobs:
             --min-instances 1 \
             --max-instances 10 \
             --set-cloudsql-instances="${{ secrets.CLOUD_SQL_CONNECTION_NAME }}" \
-            --set-secrets="DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,FIREBASE_PROJECT_ID=FIREBASE_PROJECT_ID:latest,ENCRYPTION_SECRET=ENCRYPTION_SECRET:latest,FISERV_API_KEY=FISERV_API_KEY:latest,FISERV_API_SECRET=FISERV_API_SECRET:latest,ZENDIT_API_KEY=ZENDIT_API_KEY:latest,ZENDIT_WEBHOOK_SECRET=ZENDIT_WEBHOOK_SECRET:latest,GIFTBIT_API_KEY=GIFTBIT_API_KEY:latest,GIFTBIT_WEBHOOK_SECRET=GIFTBIT_WEBHOOK_SECRET:latest" \
-            --no-allow-unauthenticated
+            --set-env-vars="NODE_ENV=production,FISERV_BASE_URL=https://firstdata.com,ZENDIT_BASE_URL=https://api.zendit.io/v1,GIFTBIT_BASE_URL=https://api.giftbit.com/papi/v1" \
+            --set-secrets="DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,ALLOWED_ORIGINS=ALLOWED_ORIGINS:latest,FIREBASE_PROJECT_ID=FIREBASE_PROJECT_ID:latest,ENCRYPTION_SECRET=ENCRYPTION_SECRET:latest,FISERV_API_KEY=FISERV_API_KEY:latest,FISERV_API_SECRET=FISERV_API_SECRET:latest,ZENDIT_API_KEY=ZENDIT_API_KEY:latest,ZENDIT_WEBHOOK_SECRET=ZENDIT_WEBHOOK_SECRET:latest,GIFTBIT_API_KEY=GIFTBIT_API_KEY:latest,GIFTBIT_WEBHOOK_SECRET=GIFTBIT_WEBHOOK_SECRET:latest,GOOGLE_WALLET_ISSUER_ID=GOOGLE_WALLET_ISSUER_ID:latest,GOOGLE_WALLET_CLASS_ID=GOOGLE_WALLET_CLASS_ID:latest,GOOGLE_WALLET_SA_EMAIL=GOOGLE_WALLET_SA_EMAIL:latest,GOOGLE_WALLET_PRIVATE_KEY=GOOGLE_WALLET_PRIVATE_KEY:latest" \
+            --allow-unauthenticated
+      - name: Smoke-test deployed health and auth enforcement
+        run: |
+          SERVICE_URL=$(gcloud run services describe "${{ env.SERVICE_NAME }}" --region "${{ env.REGION }}" --format='value(status.url)')
+          curl -fsS "${SERVICE_URL}/healthz"
+          UNAUTH_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${SERVICE_URL}/wallet/balance")
+          if [ "$UNAUTH_STATUS" != "401" ]; then
+            echo "Expected 401 for unauthenticated /wallet/balance, got $UNAUTH_STATUS"
+            exit 1
+          fi

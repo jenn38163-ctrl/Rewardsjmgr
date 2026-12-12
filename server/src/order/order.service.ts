@@ -85,6 +85,9 @@ export class OrderService {
     const { userId, itemType, title, amountInr, recipient, idempotencyKey } = dto;
 
     if (!this.dbService.db) {
+      if (isProduction) {
+        throw new InternalServerErrorException('PostgreSQL database is unavailable in production');
+      }
       this.logger.warn(`Database not active. Simulating order placement: ${title}`);
       return {
         id: `sim-order-${uuidv4().substring(0, 8)}`,

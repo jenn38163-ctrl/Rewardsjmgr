@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, InternalServerErrorException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { LedgerService } from '../ledger/ledger.service';
 import * as schema from '../db/schema';
@@ -60,6 +60,9 @@ export class WebhookService {
     }
 
     if (!this.dbService.db) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new InternalServerErrorException('PostgreSQL database is unavailable in production');
+      }
       this.logger.warn(`Database not active. Simulating webhook ingestion.`);
       return { success: true };
     }

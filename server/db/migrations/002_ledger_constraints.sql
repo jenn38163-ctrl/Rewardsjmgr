@@ -15,6 +15,11 @@ CREATE TABLE IF NOT EXISTS processed_webhooks (
     processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+INSERT INTO accounts (code, name, type, currency, balance_cents) VALUES
+    ('ASSET:ZENDIT_PREPAID_INR', 'Zendit Gateway Prepaid Float (INR)', 'ASSET', 'INR', 0),
+    ('ASSET:GIFTBIT_PREPAID_INR', 'Giftbit Brand Float (INR)', 'ASSET', 'INR', 0)
+ON CONFLICT (code) DO NOTHING;
+
 -- 2. Prevent negative balances on isolated user wallet liability accounts at the DB engine level
 DO $$
 BEGIN

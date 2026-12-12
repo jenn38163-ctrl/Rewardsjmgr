@@ -49,6 +49,9 @@ export class LedgerService {
     }
 
     if (!this.dbService.db) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new InternalServerErrorException('PostgreSQL database is unavailable in production');
+      }
       this.logger.warn(`Database not initialized. Posting simulated transaction: ${description}`);
       return `SIM-TX-${uuidv4().substring(0, 8)}`;
     }
@@ -558,7 +561,7 @@ export class LedgerService {
    * Get balance of a specific ledger account
    */
   async getAccountBalance(code: string): Promise<number> {
-    if (!this.dbService.db) return 5000;
+    if (!this.dbService.db) return 0;
     const account = await this.dbService.db.query.accounts.findFirst({
       where: (fields, { eq }) => eq(fields.code, code),
     });

@@ -32,10 +32,16 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
     const idleTimeoutMillis = parseInt(this.configService.get<string>('DATABASE_IDLE_TIMEOUT_MS') || '30000', 10);
     const connectionTimeoutMillis = parseInt(this.configService.get<string>('DATABASE_CONN_TIMEOUT_MS') || '5000', 10);
 
-    const isSslRequired = rawDatabaseUrl.includes('sslmode=require') || 
-      rawDatabaseUrl.includes('railway') || 
+    const isLocalHost = rawDatabaseUrl.includes('localhost') ||
+      rawDatabaseUrl.includes('127.0.0.1') ||
+      rawDatabaseUrl.includes('@postgres:');
+
+    const isSslRequired = !rawDatabaseUrl.includes('sslmode=disable') && (
+      rawDatabaseUrl.includes('sslmode=require') ||
+      rawDatabaseUrl.includes('railway') ||
       rawDatabaseUrl.includes('supabase') ||
-      process.env.NODE_ENV === 'production';
+      (process.env.NODE_ENV === 'production' && !isLocalHost)
+    );
 
     const poolConfig: PoolConfig = {
       connectionString: rawDatabaseUrl,
@@ -276,11 +282,15 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
         message: 'Initializing & Seeding Standard Chart of Accounts...',
       });
 
+      const seedFloats =
+        process.env.NODE_ENV !== 'production' &&
+        process.env.SEED_STAGING_FLOATS === 'true';
+
       const systemAccounts = [
-        { code: 'ASSET:CASH_FLOAT_INR', name: 'Main Operating Cash Float', type: 'ASSET', currency: 'INR', balanceCents: 100000000n }, // ₹1,000,000.00
-        { code: 'ASSET:ZENDIT_PREPAID_INR', name: 'Zendit Gateway Prepaid Float', type: 'ASSET', currency: 'INR', balanceCents: 50000000n },   // ₹500,000.00
-        { code: 'ASSET:GIFTBIT_PREPAID_INR', name: 'Giftbit Brand Float', type: 'ASSET', currency: 'INR', balanceCents: 25000000n },  // ₹250,000.00
-        { code: 'LIABILITY:USER_WALLETS', name: 'Customer Wallet Balances', type: 'LIABILITY', currency: 'INR', balanceCents: 50000000n }, // ₹500,000.00
+        { code: 'ASSET:CASH_FLOAT_INR', name: 'Main Operating Cash Float', type: 'ASSET', currency: 'INR', balanceCents: seedFloats ? 100000000n : 0n },
+        { code: 'ASSET:ZENDIT_PREPAID_INR', name: 'Zendit Gateway Prepaid Float', type: 'ASSET', currency: 'INR', balanceCents: seedFloats ? 50000000n : 0n },
+        { code: 'ASSET:GIFTBIT_PREPAID_INR', name: 'Giftbit Brand Float', type: 'ASSET', currency: 'INR', balanceCents: seedFloats ? 25000000n : 0n },
+        { code: 'LIABILITY:USER_WALLETS', name: 'Customer Wallet Balances', type: 'LIABILITY', currency: 'INR', balanceCents: 0n },
         { code: 'LIABILITY:PENDING_DISPATCH', name: 'Orders In-Flight Escrow', type: 'LIABILITY', currency: 'INR', balanceCents: 0n },
         { code: 'REVENUE:GATEWAY_FEES', name: 'Marketplace Transaction Margin', type: 'REVENUE', currency: 'INR', balanceCents: 0n },
         { code: 'EXPENSE:GATEWAY_FEES', name: 'Provider Wholesale Cost of Goods', type: 'EXPENSE', currency: 'INR', balanceCents: 0n },

@@ -27,7 +27,11 @@ export class ProviderService {
 
     return circuit.execute(
       async () => {
-        return await adapter.executeFulfillment(orderId, recipient, amountInr, itemType);
+        const result = await adapter.executeFulfillment(orderId, recipient, amountInr, itemType);
+        if (!result.success && result.isRetryable) {
+          throw new Error(result.error || `Retryable ${provider} fulfillment error`);
+        }
+        return result;
       },
       async (error) => {
         this.logger.error(`Circuit breaker fallback triggered for order ${orderId} (${provider}): ${error.message}`);

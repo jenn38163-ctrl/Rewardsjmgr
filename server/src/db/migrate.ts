@@ -3,17 +3,23 @@ import { join } from 'path';
 import { Pool } from 'pg';
 import * as dotenv from 'dotenv';
 
-dotenv.config({ path: ['.env', '.env.example'] });
+dotenv.config({ path: ['.env', '../.env', '.env.example', '../.env.example'] });
 
 const databaseUrl =
   process.env.DATABASE_URL ||
   'postgresql://gateway_admin:gateway_secure_pass_2026@localhost:5432/rewards_gateway';
 
+const isLocalHost =
+  databaseUrl.includes('localhost') ||
+  databaseUrl.includes('127.0.0.1') ||
+  databaseUrl.includes('@postgres:');
+
 const isSslRequired =
-  databaseUrl.includes('sslmode=require') ||
-  databaseUrl.includes('railway') ||
-  databaseUrl.includes('supabase') ||
-  process.env.NODE_ENV === 'production';
+  !databaseUrl.includes('sslmode=disable') &&
+  (databaseUrl.includes('sslmode=require') ||
+    databaseUrl.includes('railway') ||
+    databaseUrl.includes('supabase') ||
+    (process.env.NODE_ENV === 'production' && !isLocalHost));
 
 async function runMigrations() {
   console.log('--- Starting PostgreSQL Database Migrations ---');

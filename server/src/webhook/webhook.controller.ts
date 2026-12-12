@@ -67,12 +67,12 @@ export class WebhookController {
   async handleProviderWebhook(
     @Headers('x-provider-signature') signature: string,
     @Req() req: RawBodyRequest<Request>,
-    @Body() event: LocalWebhookEventDto,
   ) {
     if (!req.rawBody || !signature) {
       throw new BadRequestException('Missing raw body or signature header');
     }
 
+    const event = req.body as LocalWebhookEventDto;
     const secret =
       event?.provider === 'GIFTBIT'
         ? process.env.GIFTBIT_WEBHOOK_SECRET
