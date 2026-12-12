@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -95,6 +97,10 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
                 val context = LocalContext.current
 
+                LaunchedEffect(Unit) {
+                    viewModel.initLedger(context)
+                }
+
                 LaunchedEffect(uiState.successMessage) {
                     uiState.successMessage?.let { msg ->
                         snackbarHostState.showSnackbar(
@@ -104,6 +110,28 @@ class MainActivity : ComponentActivity() {
                         showNotification(context, "Order Delivered", msg)
                         viewModel.dismissMessage()
                     }
+                }
+
+                LaunchedEffect(uiState.errorMessage) {
+                    uiState.errorMessage?.let { msg ->
+                        snackbarHostState.showSnackbar(
+                            message = msg,
+                            duration = SnackbarDuration.Long
+                        )
+                        viewModel.dismissMessage()
+                    }
+                }
+
+                if (!uiState.isAuthenticated) {
+                    AuthScreen(
+                        isLoading = uiState.isAuthLoading,
+                        errorMessage = uiState.authError,
+                        onEmailSignIn = { email, password -> viewModel.signInWithEmail(email, password) },
+                        onEmailSignUp = { email, password -> viewModel.signUpWithEmail(email, password) },
+                        onGoogleIdToken = { idToken -> viewModel.signInWithGoogleToken(idToken) },
+                        onAuthError = { msg -> viewModel.setAuthError(msg) }
+                    )
+                    return@MyApplicationTheme
                 }
 
                 Scaffold(
@@ -176,8 +204,20 @@ class MainActivity : ComponentActivity() {
                             MarketplaceTab.WALLET -> {
                                 WalletScreen(
                                     totalSpentInr = uiState.profile.totalSpentInr,
+                                    walletBalanceInr = uiState.walletBalanceInr,
                                     completedOrdersCount = uiState.profile.completedOrders,
-                                    transactions = uiState.transactions
+                                    transactions = uiState.transactions,
+                                    isProcessingPayment = uiState.isProcessingPayment,
+                                    isGeneratingPass = uiState.isGeneratingPass,
+                                    onGooglePayTopUp = { amountCents, currency, token ->
+                                        viewModel.processGooglePayTopUp(amountCents, currency, token)
+                                    },
+                                    onAddLoyaltyPass = {
+                                        viewModel.createGoogleWalletLoyaltyPass { saveUrl ->
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(saveUrl))
+                                            context.startActivity(intent)
+                                        }
+                                    }
                                 )
                             }
 
@@ -185,7 +225,8 @@ class MainActivity : ComponentActivity() {
                                 ProfileScreen(
                                     profile = uiState.profile,
                                     onOpenApiKeys = { viewModel.showResellerModal(true) },
-                                    onOpenResellerModal = { viewModel.showResellerModal(true) }
+                                    onOpenResellerModal = { viewModel.showResellerModal(true) },
+                                    onSignOut = { viewModel.signOut() }
                                 )
                             }
                         }

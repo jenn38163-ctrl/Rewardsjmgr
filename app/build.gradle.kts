@@ -25,6 +25,12 @@ android {
     // Inject Production API URL from CI/CD Environment, fallback to Railway placeholder
     val apiUrl = System.getenv("PROD_API_URL") ?: "https://gateway-production.up.railway.app"
     buildConfigField("String", "API_BASE_URL", "\"$apiUrl\"")
+    val googlePayGateway = System.getenv("GOOGLE_PAY_GATEWAY") ?: "firstdata"
+    val googlePayMerchantId = System.getenv("GOOGLE_PAY_MERCHANT_ID") ?: "exampleGatewayMerchantId"
+    val googleWebClientId = System.getenv("GOOGLE_WEB_CLIENT_ID") ?: ""
+    buildConfigField("String", "GOOGLE_PAY_GATEWAY", "\"$googlePayGateway\"")
+    buildConfigField("String", "GOOGLE_PAY_MERCHANT_ID", "\"$googlePayMerchantId\"")
+    buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
   }
 
   signingConfigs {
@@ -46,7 +52,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
@@ -110,11 +117,11 @@ dependencies {
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 
-  // Firebase Auth for ID token generation
+  // Firebase Auth & Credential Manager for Google Sign-In
   implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
@@ -122,6 +129,7 @@ dependencies {
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
+  implementation(libs.androidx.security.crypto)
   implementation(libs.play.services.wallet)
   implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

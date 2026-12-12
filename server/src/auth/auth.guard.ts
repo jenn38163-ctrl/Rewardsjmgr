@@ -1,77 +1,108 @@
-import { Injectable, CanActivate, ExecutionContext, UnauthorizedException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  UnauthorizedException,
+  Logger,
+} from '@nestjs/common';
 import * as admin from 'firebase-admin';
+import { Request } from 'express';
+
+export interface AuthenticatedUser {
+  uid: string;
+  email?: string;
+  name?: string;
+  role: string;
+}
+
+export interface AuthenticatedRequest extends Request {
+  user: AuthenticatedUser;
+}
 
 @Injectable()
-export class FirebaseAuthGuard implements CanActivate {
-  private readonly logger = new Logger(FirebaseAuthGuard.name);
+export class AuthGuard implements CanActivate {
+  private readonly logger = new Logger(AuthGuard.name);
   private isFirebaseInitialized = false;
 
   constructor() {
     try {
       if (admin.apps.length === 0) {
-        admin.initializeApp();
+        admin.initializeApp({
+          credential: admin.credential.applicationDefault(),
+          projectId: process.env.FIREBASE_PROJECT_ID,
+        });
         this.logger.log('Successfully initialized Firebase Admin SDK.');
       }
       this.isFirebaseInitialized = true;
-    } catch (e) {
-      this.logger.warn(`Firebase Admin SDK uninitialized (expected in local/offline sandbox development): ${e.message}`);
+    } catch (e: any) {
+      this.logger.warn(
+        `Firebase Admin SDK uninitialized (expected in local/offline sandbox development): ${e.message}`,
+      );
     }
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const authHeader = request.headers['authorization'];
     const isProduction = process.env.NODE_ENV === 'production';
 
-    if (isProduction) {
-      if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        throw new UnauthorizedException('Missing or invalid Authorization header in Production.');
-      }
-      if (!this.isFirebaseInitialized) {
-        throw new UnauthorizedException('Security Configuration Pending: Firebase Admin SDK is uninitialized in Production.');
-      }
-    } else {
-      if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        // Sandbox fallback for local developer testing
-        const mockUser = request.headers['x-mock-user-id'] || request.headers['x-client-platform'];
-        if (mockUser) {
+    if (!authHeader || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      if (!isProduction && process.env.ALLOW_SANDBOX_AUTH === 'true') {
+        const mockUser = request.headers['x-mock-user-id'];
+        if (typeof mockUser === 'string' && mockUser.trim().length > 0) {
           request.user = {
-            uid: mockUser,
+            uid: mockUser.trim(),
             email: 'developer@rewards.io',
             name: 'Developer Sandbox',
-            role: 'ADMIN',
+            role: 'user',
           };
           return true;
         }
-        throw new UnauthorizedException('Missing or invalid Authorization header.');
       }
+      throw new UnauthorizedException('Missing or malformed Authorization header');
     }
 
-    const token = authHeader.split(' ')[1];
+    const token = authHeader.slice(7).trim();
+    if (!token) {
+      throw new UnauthorizedException('Empty bearer token');
+    }
 
     if (!this.isFirebaseInitialized) {
-      // Offline mock verification if Firebase configuration is pending
-      this.logger.warn(`Validating Bearer Token in simulated offline mode.`);
-      request.user = {
-        uid: 'sandbox_user_9921',
-        email: 'sandbox@rewards.io',
-        role: 'CUSTOMER',
-      };
-      return true;
+      if (isProduction) {
+        throw new UnauthorizedException(
+          'Security Configuration Error: Firebase Admin SDK is uninitialized in Production.',
+        );
+      }
+      throw new UnauthorizedException('Firebase Admin SDK is not initialized.');
     }
 
     try {
-      const decodedToken = await admin.auth().verifyIdToken(token);
+      // checkRevoked = true verifies against Firebase Auth revocation list and validates exp/iat/sig
+      const decodedToken = await admin.auth().verifyIdToken(token, true);
+
+      const expectedProjectId = process.env.FIREBASE_PROJECT_ID;
+      if (expectedProjectId && decodedToken.aud !== expectedProjectId) {
+        throw new UnauthorizedException('Token audience mismatch');
+      }
+      if (
+        expectedProjectId &&
+        decodedToken.iss !== `https://securetoken.google.com/${expectedProjectId}`
+      ) {
+        throw new UnauthorizedException('Token issuer mismatch');
+      }
+
       request.user = {
         uid: decodedToken.uid,
         email: decodedToken.email,
         name: decodedToken.name,
-        role: decodedToken.role || 'CUSTOMER',
+        role: (decodedToken.role as string) || 'user',
       };
       return true;
-    } catch (error) {
-      this.logger.error(`Failed to verify Firebase ID Token: ${error.message}`);
-      throw new UnauthorizedException(`Firebase token verification failed: ${error.message}`);
+    } catch (error: any) {
+      this.logger.warn(`Firebase token verification failed: ${error.message}`);
+      throw new UnauthorizedException('Invalid or expired authentication token');
     }
   }
 }
+
+export { AuthGuard as FirebaseAuthGuard };

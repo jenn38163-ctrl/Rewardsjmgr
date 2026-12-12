@@ -1,8 +1,9 @@
 import { Module } from '@nestjs/common';
-import { FirebaseAuthGuard } from './auth.guard';
+import { AuthGuard, FirebaseAuthGuard } from './auth.guard';
+import { AdminGuard } from './admin.guard';
 
 @Module({
-  providers: [FirebaseAuthGuard],
-  exports: [FirebaseAuthGuard],
+  providers: [AuthGuard, FirebaseAuthGuard, AdminGuard],
+  exports: [AuthGuard, FirebaseAuthGuard, AdminGuard],
 })
 export class AuthModule {}

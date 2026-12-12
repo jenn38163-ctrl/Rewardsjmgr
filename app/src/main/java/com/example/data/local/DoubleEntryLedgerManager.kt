@@ -168,4 +168,67 @@ class DoubleEntryLedgerManager(private val ledgerDao: LedgerDao) {
         }
         return false
     }
+
+    /**
+     * Synchronizes local Room read-through cache with authoritative server ledger top-up result.
+     */
+    suspend fun syncTopUpFromServer(
+        transactionId: String,
+        amountCents: Long,
+        newBalanceCents: Long
+    ) {
+        checkoutMutex.withLock {
+            initializeChartOfAccounts()
+            val existingUserAcc = ledgerDao.getAccountByCode(ACC_USER_WALLET)
+            if (existingUserAcc != null) {
+                ledgerDao.insertAccount(existingUserAcc.copy(balanceCents = newBalanceCents))
+            } else {
+                ledgerDao.insertAccount(
+                    AccountEntity(
+                        code = ACC_USER_WALLET,
+                        name = "Customer Wallets",
+                        type = "LIABILITY",
+                        currency = "INR",
+                        balanceCents = newBalanceCents
+                    )
+                )
+            }
+
+            val journal = JournalEntryEntity(
+                id = "SRV-$transactionId",
+                correlationId = "CORR-$transactionId",
+                referenceType = "WALLET_TOPUP",
+                referenceId = transactionId,
+                description = "Server-verified Google Pay Top-Up",
+                postedAt = System.currentTimeMillis()
+            )
+            runCatching { ledgerDao.insertJournal(journal) }
+
+            val entries = listOf(
+                LedgerEntryEntity(
+                    id = "LED-${UUID.randomUUID().toString().take(8)}",
+                    journalId = journal.id,
+                    accountCode = ACC_CASH_FLOAT,
+                    amountCents = amountCents,
+                    direction = "DEBIT",
+                    currency = "INR",
+                    createdAt = System.currentTimeMillis()
+                ),
+                LedgerEntryEntity(
+                    id = "LED-${UUID.randomUUID().toString().take(8)}",
+                    journalId = journal.id,
+                    accountCode = ACC_USER_WALLET,
+                    amountCents = amountCents,
+                    direction = "CREDIT",
+                    currency = "INR",
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+            runCatching { ledgerDao.insertLedgerEntries(entries) }
+        }
+    }
+
+    suspend fun getCachedUserWalletBalanceCents(): Long? {
+        return ledgerDao.getAccountByCode(ACC_USER_WALLET)?.balanceCents
+    }
 }

@@ -1,0 +1,93 @@
+name: Production Deploy & Financial Gates
+
+on:
+  push:
+    branches: [main]
+
+env:
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  REGION: us-west1
+  SERVICE_NAME: rewards-gateway-api
+  ARTIFACT_REPO: rewards-repo
+
+jobs:
+  test-and-verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: rewards_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+      - name: Install dependencies, migrate, and run financial gate tests
+        working-directory: server
+        env:
+          DATABASE_URL: postgres://test_user:test_password@localhost:5432/rewards_test
+          REDIS_URL: redis://localhost:6379
+        run: |
+          npm ci
+          npm run build
+          npm run db:migrate
+          npm test
+          node run_integration_tests.js
+
+  build-and-deploy:
+    needs: test-and-verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SA_EMAIL }}
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+      - name: Build and Push Container
+        working-directory: server
+        run: |
+          IMAGE_URI="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.SERVICE_NAME }}:${{ github.sha }}"
+          gcloud builds submit --tag "$IMAGE_URI" .
+      - name: Run Database Migrations (Pre-Deploy Job)
+        run: |
+          IMAGE_URI="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.SERVICE_NAME }}:${{ github.sha }}"
+          gcloud run jobs deploy rewards-db-migrate \
+            --image "$IMAGE_URI" \
+            --region "${{ env.REGION }}" \
+            --command "node" \
+            --args "dist/src/db/migrate.js" \
+            --set-secrets="DATABASE_URL=DATABASE_URL:latest" \
+            --set-cloudsql-instances="${{ secrets.CLOUD_SQL_CONNECTION_NAME }}" \
+            --execute-now --wait
+      - name: Deploy to Cloud Run
+        run: |
+          IMAGE_URI="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.SERVICE_NAME }}:${{ github.sha }}"
+          gcloud run deploy "${{ env.SERVICE_NAME }}" \
+            --image "$IMAGE_URI" \
+            --region "${{ env.REGION }}" \
+            --platform managed \
+            --min-instances 1 \
+            --max-instances 10 \
+            --set-cloudsql-instances="${{ secrets.CLOUD_SQL_CONNECTION_NAME }}" \
+            --set-secrets="DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,FIREBASE_PROJECT_ID=FIREBASE_PROJECT_ID:latest,ENCRYPTION_SECRET=ENCRYPTION_SECRET:latest,FISERV_API_KEY=FISERV_API_KEY:latest,FISERV_API_SECRET=FISERV_API_SECRET:latest,ZENDIT_API_KEY=ZENDIT_API_KEY:latest,ZENDIT_WEBHOOK_SECRET=ZENDIT_WEBHOOK_SECRET:latest,GIFTBIT_API_KEY=GIFTBIT_API_KEY:latest,GIFTBIT_WEBHOOK_SECRET=GIFTBIT_WEBHOOK_SECRET:latest" \
+            --no-allow-unauthenticated

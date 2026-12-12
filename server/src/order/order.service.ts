@@ -1,7 +1,8 @@
-import { Injectable, Logger, BadRequestException, NotFoundException, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException, InternalServerErrorException, Optional } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { ProviderService } from '../provider/provider.service';
+import { FulfillmentRetryService } from '../provider/fulfillment-retry.service';
 import * as schema from '../db/schema';
 import { eq, and } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
@@ -73,7 +74,8 @@ export class OrderService {
   constructor(
     private readonly dbService: DbService,
     private readonly ledgerService: LedgerService,
-    private readonly providerService: ProviderService
+    private readonly providerService: ProviderService,
+    @Optional() private readonly fulfillmentRetryService?: FulfillmentRetryService,
   ) {}
 
   /**
@@ -190,7 +192,21 @@ export class OrderService {
         if (dispatchResult.isRetryable) {
           finalState = 'FAILED_RETRYABLE';
           failureReason = dispatchResult.error;
-          // Hold reservation in escrow (ready for retry or reconciliation)
+          // Hold reservation in escrow and enqueue exponential-backoff retry in Redis
+          if (this.fulfillmentRetryService) {
+            await this.fulfillmentRetryService.enqueueRetry(
+              {
+                orderId: order.id,
+                userId,
+                provider: provider as 'ZENDIT' | 'GIFTBIT',
+                itemType,
+                recipient,
+                amountInr,
+                title,
+              },
+              failureReason || 'Transient provider error',
+            );
+          }
         } else {
           finalState = 'FAILED_TERMINAL';
           failureReason = dispatchResult.error;
@@ -224,12 +240,17 @@ export class OrderService {
       const responsePayload = {
         id: finalOrder.id,
         orderNumber: finalOrder.orderNumber,
-        state: finalOrder.state,
         title: finalOrder.title,
         amountInr: finalOrder.amountInr,
+        state: finalOrder.state,
+        provider: finalOrder.provider,
+        recipient: finalOrder.recipientMasked,
+        itemType: finalOrder.itemType,
+        retryCount: finalOrder.retryCount,
         voucherCode: voucherCode || null,
         voucherPin: voucherPin || null,
         failureReason: finalOrder.failureReason,
+        createdAt: finalOrder.createdAt?.toISOString?.() || new Date().toISOString(),
       };
 
       // Save payload in idempotency lock table for future lookups
@@ -362,7 +383,12 @@ export class OrderService {
       .where(eq(schema.gatewayOrders.id, order.id))
       .returning();
 
-    return finalOrder;
+    return {
+      ...finalOrder,
+      recipient: finalOrder.recipientMasked,
+      voucherCode,
+      voucherPin,
+    };
   }
 
   /**
@@ -378,6 +404,7 @@ export class OrderService {
     return orders.map(o => {
       return {
         ...o,
+        recipient: o.recipientMasked,
         voucherCode: o.voucherCodeEncrypted ? decryptValue(o.voucherCodeEncrypted) : null,
         voucherPin: o.voucherPinEncrypted ? decryptValue(o.voucherPinEncrypted) : null,
       };

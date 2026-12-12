@@ -18,6 +18,7 @@
     "@nestjs/platform-express": "^10.3.0",
     "@nestjs/config": "^3.1.1",
     "@nestjs/swagger": "^7.1.17",
+    "helmet": "^7.1.0",
     "drizzle-orm": "^0.29.3",
     "pg": "^8.11.3",
     "redis": "^4.6.12",

@@ -6,7 +6,6 @@ import { ZenditApi } from '@zenditplatform/zendit-sdk';
 @Injectable()
 export class ZenditAdapter implements ProviderAdapter {
   private readonly logger = new Logger(ZenditAdapter.name);
-  private failureCounter = 0;
 
   constructor(private configService: ConfigService) {}
 
@@ -14,72 +13,129 @@ export class ZenditAdapter implements ProviderAdapter {
     orderId: string,
     recipient: string,
     amountInr: number,
-    itemType: 'GIFT_CARD' | 'ESIM_PLAN' | 'MOBILE_TOPUP'
+    itemType: 'GIFT_CARD' | 'ESIM_PLAN' | 'MOBILE_TOPUP',
   ): Promise<FulfillmentResult> {
     const apiKey = this.configService.get<string>('ZENDIT_API_KEY');
-    this.logger.log(`Zendit Dispatching: Order=${orderId}, Type=${itemType}, Recipient=${recipient}, Amount=₹${amountInr}`);
+    const baseUrl =
+      this.configService.get<string>('ZENDIT_BASE_URL') || 'https://api.zendit.io/v1';
+    const allowMock =
+      process.env.NODE_ENV !== 'production' &&
+      this.configService.get<string>('ALLOW_PROVIDER_MOCK') === 'true';
 
-    this.failureCounter++;
-    if (this.failureCounter % 4 === 0 && !apiKey) {
-      this.logger.warn(`Zendit adapter simulating transient network timeout for Order=${orderId}`);
+    this.logger.log(
+      `Zendit Dispatching: Order=${orderId}, Type=${itemType}, Amount=₹${amountInr}`,
+    );
+
+    if (!apiKey || apiKey.startsWith('replace_with_') || apiKey.includes('sample_key')) {
+      if (allowMock) {
+        this.logger.warn(`ALLOW_PROVIDER_MOCK=true: simulating Zendit fulfillment for Order=${orderId}`);
+        return {
+          success: true,
+          voucherCode:
+            itemType === 'ESIM_PLAN'
+              ? `LPA:1$rsp.zendit.io$ESIM-DEV-${orderId.slice(0, 8).toUpperCase()}`
+              : `TOPUP-DEV-${orderId.slice(0, 8).toUpperCase()}`,
+          voucherPin: itemType === 'ESIM_PLAN' ? 'ActivationCode=123456' : 'N/A',
+          providerReference: `ZEN-DEV-${Date.now()}`,
+          isRetryable: false,
+        };
+      }
       return {
         success: false,
         providerReference: '',
-        error: 'Carrier Gateway Timeout (504) - Connection Closed by Remote Host',
-        isRetryable: true,
+        error: 'ZENDIT_API_KEY is not configured with a live credential',
+        isRetryable: false,
       };
     }
 
-    if (itemType === 'ESIM_PLAN') {
+    const endpoint =
+      itemType === 'ESIM_PLAN'
+        ? `${baseUrl}/esim/purchases`
+        : `${baseUrl}/topups/purchases`;
+
+    const payload =
+      itemType === 'ESIM_PLAN'
+        ? {
+            offerId: this.configService.get<string>('ZENDIT_DEFAULT_ESIM_OFFER_ID') || 'ESIM_GLOBAL_1GB',
+            transactionId: orderId,
+            destination: recipient,
+          }
+        : {
+            offerId: this.configService.get<string>('ZENDIT_DEFAULT_TOPUP_OFFER_ID') || 'TOPUP_IN_PREPAID',
+            transactionId: orderId,
+            recipientPhoneNumber: recipient,
+            value: {
+              amount: amountInr * 100,
+              currency: 'INR',
+            },
+          };
+
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      const data: any = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        const isRetryable = response.status === 429 || response.status >= 500;
+        return {
+          success: false,
+          providerReference: String(data?.transactionId || ''),
+          error: `Zendit API error (${response.status}): ${data?.message || response.statusText}`,
+          isRetryable,
+        };
+      }
+
       return {
         success: true,
-        voucherCode: `LPA:1$rsp.zendit.io$ESIM-DISPATCH-${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
-        voucherPin: 'ActivationCode=123456',
-        providerReference: `ZEN-REF-${Date.now()}`,
+        voucherCode: String(
+          data?.confirmation?.activationCode ||
+            data?.confirmation?.lpa ||
+            data?.voucherCode ||
+            data?.transactionId ||
+            orderId,
+        ),
+        voucherPin: data?.confirmation?.iccid || data?.pin || 'N/A',
+        providerReference: String(data?.transactionId || `ZEN-${Date.now()}`),
         isRetryable: false,
       };
-    } else {
+    } catch (error: any) {
+      this.logger.error(`Zendit network error for Order=${orderId}: ${error.message}`);
       return {
-        success: true,
-        voucherCode: `TOPUP-TXN-${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
-        voucherPin: 'N/A',
-        providerReference: `ZEN-REF-${Date.now()}`,
-        isRetryable: false,
+        success: false,
+        providerReference: '',
+        error: `Zendit network failure: ${error.message}`,
+        isRetryable: true,
       };
     }
   }
 
   async getBalance(): Promise<{ balance: number; currency: string }> {
     const apiKey = this.configService.get<string>('ZENDIT_API_KEY');
-    try {
-      if (!apiKey) {
-        throw new Error('ZENDIT_API_KEY is not configured');
-      }
+    if (!apiKey || apiKey.startsWith('replace_with_')) {
+      throw new Error('ZENDIT_API_KEY is not configured');
+    }
 
-      const zendit = new ZenditApi(apiKey);
-      let balance = 5000.00;
-      if (typeof zendit.balanceGet === 'function') {
-        const res = await zendit.balanceGet();
-        if (res && typeof res.balance === 'number') {
-          balance = res.balance;
-        }
-      }
+    const zendit = new ZenditApi(apiKey);
+    const res = await zendit.balanceGet();
+    const balance = typeof res?.balance === 'number' ? res.balance : 0;
 
-      this.logger.log(JSON.stringify({
+    this.logger.log(
+      JSON.stringify({
         event: 'rewards.balance_fetched',
         balance,
-        provider: 'zendit'
-      }));
+        provider: 'zendit',
+      }),
+    );
 
-      return { balance, currency: 'USD' };
-    } catch (e: any) {
-      this.logger.error(JSON.stringify({
-        event: 'rewards.balance_error',
-        error: e.message,
-        status: 'FAILURE',
-        provider: 'zendit'
-      }));
-      throw e;
-    }
+    return { balance, currency: 'USD' };
   }
 }

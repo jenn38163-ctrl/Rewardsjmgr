@@ -36,8 +36,13 @@ import com.example.ui.theme.*
 @Composable
 fun WalletScreen(
     totalSpentInr: Int,
+    walletBalanceInr: Double = 0.0,
     completedOrdersCount: Int,
     transactions: List<TransactionRecord>,
+    isProcessingPayment: Boolean = false,
+    isGeneratingPass: Boolean = false,
+    onGooglePayTopUp: (amountCents: Long, currency: String, tokenJson: String) -> Unit = { _, _, _ -> },
+    onAddLoyaltyPass: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -134,9 +139,9 @@ fun WalletScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
-                        text = "₹$totalSpentInr",
+                        text = "Balance: ₹${String.format(java.util.Locale.US, "%.2f", walletBalanceInr)} · Spent: ₹$totalSpentInr",
                         color = TextPrimary,
-                        fontSize = 34.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold
                     )
 
@@ -248,10 +253,11 @@ fun WalletScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 GooglePayButton(
-                    amount = "10.00",
-                    currencyCode = "USD",
+                    amount = "500.00",
+                    currencyCode = "INR",
+                    enabled = !isProcessingPayment,
                     onPaymentSuccess = { token ->
-                        Toast.makeText(context, "Google Pay Success! Token received.", Toast.LENGTH_LONG).show()
+                        onGooglePayTopUp(50_000L, "INR", token)
                     },
                     onPaymentFailed = { err ->
                         Toast.makeText(context, "Google Pay: $err", Toast.LENGTH_SHORT).show()
@@ -260,9 +266,8 @@ fun WalletScreen(
 
                 GoogleWalletAddPassButton(
                     passName = "Rewards Membership Pass",
-                    onPassAdded = {
-                        Toast.makeText(context, "Pass added to Google Wallet!", Toast.LENGTH_SHORT).show()
-                    }
+                    enabled = !isGeneratingPass,
+                    onPassAdded = onAddLoyaltyPass
                 )
             }
         }

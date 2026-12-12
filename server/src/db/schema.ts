@@ -21,6 +21,7 @@ export const accounts = pgTable('accounts', {
 export const journalEntries = pgTable('journal_entries', {
   id: uuid('id').primaryKey().defaultRandom(),
   correlationId: varchar('correlation_id', { length: 64 }).unique().notNull(),
+  idempotencyKey: varchar('idempotency_key', { length: 128 }).unique(),
   referenceType: varchar('reference_type', { length: 64 }).notNull(), // 'PURCHASE_ORDER', 'WALLET_TOPUP', etc.
   referenceId: varchar('reference_id', { length: 64 }).notNull(),
   description: text('description').notNull(),

@@ -11,10 +11,9 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import retrofit2.Retrofit
-import retrofit2.converter.moshi.MoshiConverterFactory
-import com.example.network.RewardsApiService
+import com.example.network.NetworkClient
 import com.example.network.RegisterPushRequest
+import com.example.network.SessionManager
 
 class MyFirebaseMessagingService : FirebaseMessagingService() {
 
@@ -32,15 +31,17 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Log.d("FCM", "Refreshed token: $token")
+        Log.d("FCM", "Refreshed token")
         
-        com.example.network.SessionManager.init(applicationContext)
+        SessionManager.init(applicationContext)
+        if (SessionManager.getAuthToken().isNullOrBlank()) {
+            return
+        }
         
         // Register token with the backend
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val api = com.example.network.NetworkClient.apiService
-                api.registerDevicePush(RegisterPushRequest(token, "ANDROID"))
+                NetworkClient.apiService.registerDevicePush(RegisterPushRequest(token, "ANDROID"))
             } catch (e: Exception) {
                 Log.e("FCM", "Failed to register push token: ${e.message}")
             }

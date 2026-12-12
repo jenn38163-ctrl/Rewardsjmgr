@@ -55,9 +55,10 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
           }),
         },
         idempotencyLocks: {
-          findFirst: jest.fn().mockImplementation(async ({ where }) => {
-            return idempotencyLocksTable.values().next().value || null;
-          }),
+          findFirst: jest.fn().mockImplementation(async () => null),
+        },
+        journalEntries: {
+          findFirst: jest.fn().mockImplementation(async () => null),
         },
       },
       insert: jest.fn().mockImplementation((table) => ({
@@ -120,14 +121,14 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
           })),
           insert: jest.fn().mockImplementation((t) => ({
             values: jest.fn().mockImplementation((val) => {
-              if (t === schema.journals) {
+              if (t === schema.journalEntries) {
                 const jId = `j-${Date.now()}-${Math.random()}`;
                 journalsTable.push({ id: jId, ...val });
                 return {
                   returning: jest.fn().mockResolvedValue([{ id: jId }]),
                 };
               }
-              if (t === schema.journalEntries) {
+              if (t === schema.ledgerEntries) {
                 entriesTable.push(val);
                 return Promise.resolve();
               }
@@ -191,10 +192,10 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     const userId = 'user_concurrent_alpha';
     const walletCode = await ledgerService.getOrCreateUserWallet(userId);
     expect(walletCode).toBe(`LIABILITY:USER_WALLET:${userId}`);
+    await ledgerService.recordWalletTopup(userId, 5000);
 
     const debitAmount = 50n; // ₹0.50 per transaction
     const totalTransactions = 100;
-    const initialBalanceCents = 500000n; // ₹5,000.00 seeded
 
     const promises = Array.from({ length: totalTransactions }).map((_, i) =>
       ledgerService.postTransaction(
@@ -226,6 +227,7 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     const debitOperations = users.map(async (uid, index) => {
       const userWallet = await ledgerService.getOrCreateUserWallet(uid);
       expect(userWallet).toBe(`LIABILITY:USER_WALLET:${uid}`);
+      await ledgerService.recordWalletTopup(uid, 500);
 
       return ledgerService.postTransaction(
         'PURCHASE_ORDER',
@@ -287,8 +289,8 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     const finalizeTx = await ledgerService.finalizeFundsForOrder(orderId, 'ZENDIT', amount, 'Finalize eSIM');
     expect(finalizeTx).toBeDefined();
 
-    expect(mockDbState.journalsTable.some((j: any) => j.type === 'ORDER_RESERVATION')).toBe(true);
-    expect(mockDbState.journalsTable.some((j: any) => j.type === 'Fulfillment_FINALIZATION')).toBe(true);
+    expect(mockDbState.journalsTable.some((j: any) => j.referenceType === 'ORDER_RESERVATION')).toBe(true);
+    expect(mockDbState.journalsTable.some((j: any) => j.referenceType === 'Fulfillment_FINALIZATION')).toBe(true);
   });
 
   // =========================================================================
@@ -323,7 +325,7 @@ describe('RC2 Financial Core Integration & Verification (FIN-01 through FIN-12)'
     const refundTx = await ledgerService.releaseReservationForOrder(orderId, userId, amount, 'Provider declined payment');
     expect(refundTx).toBeDefined();
 
-    expect(mockDbState.journalsTable.some((j: any) => j.type === 'RESERVATION_RELEASE')).toBe(true);
+    expect(mockDbState.journalsTable.some((j: any) => j.referenceType === 'RESERVATION_RELEASE')).toBe(true);
   });
 
   // =========================================================================

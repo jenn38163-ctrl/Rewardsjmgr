@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { Pool } from 'pg';
 import * as dotenv from 'dotenv';
@@ -26,35 +26,37 @@ async function runMigrations() {
 
   const client = await pool.connect();
   try {
-    const migrationPath = join(__dirname, '../../db/migrations/001_create_double_entry_ledger.sql');
-    let sql = '';
+    const primaryDir = join(__dirname, '../../db/migrations');
+    const fallbackDir = join(process.cwd(), 'server/db/migrations');
+    const migrationsDir = existsSync(primaryDir)
+      ? primaryDir
+      : existsSync(fallbackDir)
+        ? fallbackDir
+        : null;
 
-    if (existsSync(migrationPath)) {
-      sql = readFileSync(migrationPath, 'utf8');
-    } else {
-      // Fallback relative to project root
-      const fallbackPath = join(process.cwd(), 'server/db/migrations/001_create_double_entry_ledger.sql');
-      if (existsSync(fallbackPath)) {
-        sql = readFileSync(fallbackPath, 'utf8');
-      } else {
-        throw new Error(`Migration SQL file not found at ${migrationPath} or ${fallbackPath}`);
-      }
+    if (!migrationsDir) {
+      throw new Error(`Migrations directory not found at ${primaryDir} or ${fallbackDir}`);
     }
 
-    console.log('Executing 001_create_double_entry_ledger.sql migration...');
-    await client.query('BEGIN');
-    await client.query(sql);
-    await client.query('COMMIT');
-    console.log(' Migration successfully applied.');
+    const migrationFiles = readdirSync(migrationsDir)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
 
-    // Verify key tables exist
+    for (const file of migrationFiles) {
+      const fullPath = join(migrationsDir, file);
+      const sql = readFileSync(fullPath, 'utf8');
+      console.log(`Executing migration: ${file}...`);
+      await client.query(sql);
+      console.log(`Migration ${file} applied successfully.`);
+    }
+
     const res = await client.query(`
       SELECT table_name 
       FROM information_schema.tables 
       WHERE table_schema = 'public' 
       ORDER BY table_name;
     `);
-    console.log('Verified database tables in public schema:', res.rows.map(r => r.table_name).join(', '));
+    console.log('Verified database tables in public schema:', res.rows.map((r) => r.table_name).join(', '));
   } catch (err: any) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('Migration failed:', err.message || err);
